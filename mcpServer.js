@@ -4,7 +4,7 @@ import express from "express";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { randomUUID } from "crypto";
+import { randomUUID, timingSafeEqual } from "crypto";
 import {
   CallToolRequestSchema,
   ErrorCode,
@@ -273,6 +273,13 @@ async function run() {
 
       const sessions = {}; // sessionId -> { transport, server, userId }
 
+      // FORK CHANGE (TJT): fail closed. A self-hosted HTTP server without a team secret would
+      // be open to anyone with the URL, so refuse to start rather than run unauthenticated.
+      if (selfHosted && (!process.env.MCP_TEAM_SECRET || process.env.MCP_TEAM_SECRET.length < 24)) {
+        console.error("[FATAL] MCP_TEAM_SECRET (24+ characters) is required for self-hosted HTTP mode");
+        process.exit(1);
+      }
+
       // Hosted mode needs credentials it cannot invent. Checked here rather than at load time
       // because a self-hosted server carries its own REPLIERS_API_KEY and needs none of them.
       if (!selfHosted) {
@@ -533,9 +540,21 @@ async function run() {
        * and a client asks for exactly that — naming a scope the authorization server does not
        * define would break the login for no gain.
        */
+      // FORK CHANGE (TJT): upstream's self-hosted HTTP mode has no authentication at all. This
+      // fork refuses unless every request to /mcp and / carries the shared secret in the
+      // X-Team-Key header. The secret lives only in the MCP_TEAM_SECRET environment variable.
+      const requireTeamKey = (req, res, next) => {
+        const supplied = Buffer.from(String(req.get("x-team-key") ?? ""));
+        const expected = Buffer.from(process.env.MCP_TEAM_SECRET);
+        if (supplied.length === expected.length && timingSafeEqual(supplied, expected)) {
+          return next();
+        }
+        return res.status(401).json({ error: "unauthorized" });
+      };
+
       const authChain = (resourcePath) =>
         selfHosted
-          ? []
+          ? [requireTeamKey]
           : [
               requireBearerAuth({
                 verifier,
