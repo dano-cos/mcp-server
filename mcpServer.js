@@ -542,9 +542,9 @@ async function run() {
        */
       // FORK CHANGE (TJT): upstream's self-hosted HTTP mode has no authentication at all. This
       // fork refuses unless every request to /mcp and / carries the shared secret in the
-      // X-Team-Key header. The secret lives only in the MCP_TEAM_SECRET environment variable.
+      // X-Account-Key header. The secret lives only in the MCP_TEAM_SECRET environment variable.
       const requireTeamKey = (req, res, next) => {
-        const supplied = Buffer.from(String(req.get("x-team-key") ?? ""));
+        const supplied = Buffer.from(String(req.get("x-account-key") ?? ""));
         const expected = Buffer.from(process.env.MCP_TEAM_SECRET);
         if (supplied.length === expected.length && timingSafeEqual(supplied, expected)) {
           return next();
